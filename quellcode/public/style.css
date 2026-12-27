@@ -278,3 +278,7 @@ table.uebersicht.verpfl tr > :nth-child(6) { width: 23%; }
 table.uebersicht .mitte { text-align: center; }
 table.uebersicht.verpfl input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; -webkit-appearance: checkbox; appearance: auto; }
 .modal-box h3 { font-size: 1rem; margin: 14px 0 6px; color: var(--schwarz); }
+
+/* 1.8: Mitreisende */
+.mitreisende { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.mitreisende > span { width: 100%; }

@@ -45,7 +45,7 @@ export function dateiname(e, kurz) {
   const partner = e.fahrt
     ? "Fahrt-" + e.fahrt.fahrerin
     : rb === "pkw" ? "Fahrt-" + e.reise.person
-    : rb === "verpflegung" ? "Verpflegung-" + e.reise.person
+    : rb === "verpflegung" ? "Verpflegung-" + (e.reise.fuer || e.reise.person)
     : e.art === "einlage" || e.art === "entnahme" ? (e.art === "einlage" ? "Einlage-" : e.entnahmeArt === "gewinn" ? "Gewinnauszahlung-" : "Entnahme-") + e.gesellschafterin : e.partner;
   const prefix = e.eigenbeleg ? "Eigenbeleg_" : "";
   return `${e.belegdatum}_${clean(kurz)}_${prefix}${clean(partner)}_${betragText(e.betragCent)}.pdf`;
@@ -141,7 +141,8 @@ export function eigenbelegPdf(e, betrieb, ersteller) {
     const gbr = e.behandlung === "sonderbetriebsausgabe";
     zeile("Betrieb:", betrieb.name);
     zeile("Art:", `Verpflegungsmehraufwand (Pauschalen Inland)${gbr ? " – Sonderbetriebsausgabe" : ""}`);
-    zeile("Reisende Person:", r.person);
+    zeile("Reisende Person:", r.fuer || r.person);
+    if (r.mitreisende && r.mitreisende.length) zeile("Gemeinsame Reise:", [r.person, ...r.mitreisende].join(", "));
     reiseZeilen();
     y += 3;
     const TYP = { eintaegig: "eintägig", anreise: "Anreisetag", abreise: "Abreisetag", zwischen: "voller Tag" };
@@ -202,7 +203,8 @@ export function eigenbelegPdf(e, betrieb, ersteller) {
   else zeile(e.art === "einnahme" ? "Zahlende/r:" : "Empfänger/in:", e.partner);
   if (e.kategorie) zeile("Kategorie:", e.kategorie);
   zeile("Zweck / Anlass:", e.beschreibung);
-  if (r) { zeile("Reisende Person:", r.person); reiseZeilen(); if (r.pkw) zeile("Strecke:", `${r.pkw.start} – ${r.ziel}${r.pkw.hinUndZurueck ? " und zurück" : ""}, ${String(r.pkw.kmGesamt).replace(".", ",")} km`); }
+  if (e.bezahltVon && e.bezahltVon !== "betrieb") zeile("Bezahlt von:", `${e.bezahltVon} privat${e.behandlung === "sonderbetriebsausgabe" ? " (Sonderbetriebsausgabe)" : e.behandlung === "einlage" ? " (Einlage)" : e.behandlung === "erstattung" ? " (wird erstattet)" : ""}`);
+  if (r) { zeile("Reisende Person:", r.person); if (r.mitreisende && r.mitreisende.length) zeile("Mitreisende:", r.mitreisende.join(", ")); reiseZeilen(); if (r.pkw) zeile("Strecke:", `${r.pkw.start} – ${r.ziel}${r.pkw.hinUndZurueck ? " und zurück" : ""}, ${String(r.pkw.kmGesamt).replace(".", ",")} km`); }
   if (e.anteilProzent) zeile("Betrieblicher Anteil:", `${String(e.anteilProzent).replace(".", ",")} % von ${euro(e.gesamtCent)}`);
   if (e.bewAnlass) { zeile("Bewirtung Anlass:", e.bewAnlass); zeile("Teilnehmende:", e.bewTeilnehmende); zeile("Ort:", e.bewOrt); }
   zeile("Grund Eigenbeleg:", e.eigenbelegGrund);
@@ -249,7 +251,7 @@ export function journalExcel(journal, config) {
         "Bewirtung (Anlass / Teilnehmende / Ort)": e.bewAnlass ? `${e.bewAnlass} / ${e.bewTeilnehmende} / ${e.bewOrt}` : "",
         "Erfasst von": e.erfasstVon || "",
         Datei: e.datei ? e.datei.name : "",
-        Reise: e.reise ? `${e.reise.ziel} · ${e.reise.anlass} · ${e.reise.abDatum}${e.reise.anDatum && e.reise.anDatum !== e.reise.abDatum ? " bis " + e.reise.anDatum : ""} · ${e.reise.person}` : "",
+        Reise: e.reise ? `${e.reise.ziel} · ${e.reise.anlass} · ${e.reise.abDatum}${e.reise.anDatum && e.reise.anDatum !== e.reise.abDatum ? " bis " + e.reise.anDatum : ""} · ${[e.reise.person, ...(e.reise.mitreisende || [])].join(", ")}${e.reise.fuer && e.reise.fuer !== e.reise.person ? ` (Verpflegung ${e.reise.fuer})` : ""}` : "",
         Fahrt: e.fahrt
           ? `${e.fahrt.fahrerin}${e.fahrt.mitfahrerin ? " mit " + e.fahrt.mitfahrerin : ""} · ${e.fahrt.start} – ${e.fahrt.ziel}${e.fahrt.hinUndZurueck ? " und zurück" : ""} · ${e.fahrt.kmGesamt} km · SBA ${(e.fahrt.sbaCent / 100).toFixed(2).replace(".", ",")} €`
           : "",

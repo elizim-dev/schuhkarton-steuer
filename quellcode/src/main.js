@@ -818,8 +818,11 @@ function reiseBearbeiten(id) {
   const gruppe = reiseGruppe(e).filter((x) => !x.storniert);
   const b = reiseBasis(e);
   const pkw = gruppe.find((x) => reiseBaustein(x) === "pkw");
-  const verpfl = gruppe.find((x) => reiseBaustein(x) === "verpflegung");
-  const v = { person: b.person, ziel: b.ziel, anlass: b.anlass, abDatum: b.abDatum, abZeit: b.abZeit, anDatum: b.anDatum, anZeit: b.anZeit, mahl: {} };
+  const verpfls = gruppe.filter((x) => reiseBaustein(x) === "verpflegung");
+  const verpfl = verpfls[0];
+  const verpflIds = {};
+  for (const x of verpfls) verpflIds[x.reise.fuer || x.reise.person] = x.id;
+  const v = { person: b.person, ziel: b.ziel, anlass: b.anlass, abDatum: b.abDatum, abZeit: b.abZeit, anDatum: b.anDatum, anZeit: b.anZeit, mahl: {}, mitreisende: [...(b.mitreisende || [])] };
   if (pkw) {
     const p = pkw.fahrt || (pkw.reise && pkw.reise.pkw) || {};
     Object.assign(v, { mitPkw: "on", start: p.start, km: p.km, hinUndZurueck: p.hinUndZurueck ? "on" : "", mitfahrerin: p.mitfahrerin || "", status: pkw.status, zahlungsdatum: pkw.zahlungsdatum || "" });
@@ -835,7 +838,7 @@ function reiseBearbeiten(id) {
     reiseId: (e.reise && e.reise.id) || uuid(),
     belege: [],
     values: v,
-    edit: { pkwId: pkw ? pkw.id : null, verpflId: verpfl ? verpfl.id : null, ids: gruppe.map((x) => x.id) },
+    edit: { pkwId: pkw ? pkw.id : null, verpflIds, ids: gruppe.map((x) => x.id) },
   });
   S.view = "erfassen";
   render();
@@ -850,13 +853,15 @@ function formularReise(d) {
   const person = v.person || (gbr ? meinePerson(cfg) : privatPerson(cfg));
   const hz = v.hinUndZurueck === undefined ? true : !!v.hinUndZurueck;
   const status = v.status || "offen";
+  const mitr = v.mitreisende || [];
   const gebucht = ed ? aktivData().journal.eintraege.filter((x) => ed.ids.includes(x.id) && ["ticket", "hotel", "neben"].includes(reiseBaustein(x))) : [];
   const bausteinCheck = (name, label, vorhanden) => vorhanden
     ? `<label class="check baustein"><input type="checkbox" checked disabled> ${label} <small>(gebucht)</small></label><input type="hidden" name="${name}" value="on">`
     : `<label class="check baustein"><input type="checkbox" name="${name}" ${v[name] ? "checked" : ""}> ${label}</label>`;
   return `
   <form id="f" autocomplete="off" data-reise="1">
-    ${gbr ? `<label>Reisende Person<select name="person">${ges.map((n) => opt(n, n, person)).join("")}</select></label>` : `<input type="hidden" name="person" value="${esc(person)}">`}
+    ${gbr ? `<label>Reisende Person<select name="person">${ges.map((n) => opt(n, n, person)).join("")}</select></label>
+    ${ges.length > 1 ? `<div class="mitreisende"><span class="klein">Mitreisende</span>${ges.map((n, i) => `<label class="check" data-mit="${esc(n)}"><input type="checkbox" name="mit_${i}" value="${esc(n)}" ${mitr.includes(n) ? "checked" : ""}> ${esc(n)}</label>`).join("")}</div>` : ""}` : `<input type="hidden" name="person" value="${esc(person)}">`}
     <label>Ziel<input name="ziel" value="${esc(v.ziel || "")}" placeholder="z. B. Rostock"></label>
     <label>Betrieblicher Anlass<input name="anlass" value="${esc(v.anlass || "")}" placeholder="z. B. Workshop Uni Rostock"></label>
     <div class="zwei">
@@ -888,11 +893,11 @@ function formularReise(d) {
     </fieldset>
 
     <fieldset class="baustein">
-      ${bausteinCheck("mitVerpfl", "🍽 Verpflegung", ed && ed.verpflId)}
+      ${bausteinCheck("mitVerpfl", "🍽 Verpflegung", ed && Object.keys(ed.verpflIds || {}).length)}
       <div data-show="verpfl">
         <label class="check"><input type="checkbox" name="hotelFrueh" ${v.hotelFrueh ? "checked" : ""}> Hotel mit Frühstück</label>
         <div data-lbl="verpfl"></div>
-        <p class="klein">Gestellte Mahlzeiten ankreuzen (F = Frühstück, M = Mittag, A = Abend). Ein gebuchtes Hotelfrühstück zählt auch, wenn du es nicht gegessen hast. ${gbr ? "Gebucht als Sonderbetriebsausgabe der reisenden Person. Reist ihr zu zweit, erfasst jede ihre eigene Reise." : "Gebucht als Ausgabe „Verpflegungsmehraufwand“."} An Reisetagen in der Regel keine Homeoffice-Pauschale ansetzen.</p>
+        <p class="klein">Gestellte Mahlzeiten ankreuzen (F = Frühstück, M = Mittag, A = Abend). Ein gebuchtes Hotelfrühstück zählt auch, wenn du es nicht gegessen hast. ${gbr ? "Gebucht als Sonderbetriebsausgabe – je reisender Person eine eigene Buchung, auch für Mitreisende. Die gestellten Mahlzeiten gelten für alle." : "Gebucht als Ausgabe „Verpflegungsmehraufwand“."} An Reisetagen in der Regel keine Homeoffice-Pauschale ansetzen.</p>
       </div>
     </fieldset>
 
@@ -904,8 +909,11 @@ function formularReise(d) {
         <button type="button" class="sekundaer" data-act="reise-beleg" data-typ="ticket">＋ 🚆 Ticket</button>
         <button type="button" class="sekundaer" data-act="reise-beleg" data-typ="hotel">＋ 🏨 Hotel</button>
       </div>
-      <button type="button" class="sekundaer" data-act="reise-beleg" data-typ="neben">＋ 🅿️ Nebenkosten</button>
-      <p class="klein">Foto oder PDF des Belegs. Ticket = Bahn, Flug, ÖPNV, Taxi. Nebenkosten = Parken, Gepäckaufbewahrung u. Ä. (Reisenebenkosten, zusätzlich zur km-Pauschale absetzbar).</p>
+      <div class="zwei">
+        <button type="button" class="sekundaer" data-act="reise-beleg" data-typ="neben">＋ 🅿️ Nebenkosten</button>
+        <button type="button" class="sekundaer" data-act="reise-ohne">＋ ✍️ ohne Beleg</button>
+      </div>
+      <p class="klein">Foto oder PDF des Belegs. Ticket = Bahn, Flug, ÖPNV, Taxi. Nebenkosten = Parken, Gepäckaufbewahrung u. Ä. (Reisenebenkosten, zusätzlich zur km-Pauschale absetzbar). Beleg fehlt (Ticket oder Nebenkosten): „ohne Beleg“ – die App erstellt einen Eigenbeleg.</p>
     </fieldset>
 
     <div data-lbl="summe"></div>
@@ -919,10 +927,17 @@ function reiseBelegKarte(bl, i, gbr, ges) {
   const ki = bl.ki || {};
   const vorschau = bl.pdfBlob ? `📄 ${esc(bl.pdfName)}` : bl.pages.length ? `<img class="mini" src="${bl.pages[0].dataUrl}" alt="">` : "";
   const bv = bl.bezahltVon || "betrieb";
+  const GRUENDE = ["Originalbeleg verloren", "Automat ohne Quittung", "Sonstiges"];
+  const kopf = bl.ohne
+    ? `<b>✍️ Ohne Beleg</b><button type="button" class="link" data-act="reise-beleg-weg" data-i="${i}">Entfernen</button></div>
+      <label>Art<select name="b${i}_typ">${opt("neben", "🅿️ Nebenkosten (z. B. Parken)", bl.typ)}${opt("ticket", "🚆 Ticket", bl.typ)}</select></label>
+      <div class="zwei"><label>Grund<select name="b${i}_grund">${GRUENDE.map((g) => opt(g, g, bl.grund || GRUENDE[0])).join("")}</select></label>
+      <label data-show="b${i}_gt">Welcher Grund?<input name="b${i}_grundText" value="${esc(bl.grundText || "")}"></label></div>`
+    : `<b>${BAUSTEIN_ICON[bl.typ]} ${BELEG_TYP[bl.typ].name}</b><button type="button" class="link" data-act="reise-beleg-weg" data-i="${i}">Entfernen</button></div>
+      <div class="vorschau">${vorschau}${ki.status === "laeuft" ? ` <span class="spinner"></span> KI liest …` : ki.status === "fehler" ? ` <small>KI: ${esc(ki.info)}</small>` : ""}</div>`;
   return `
     <div class="reise-beleg">
-      <div class="kopf"><b>${BAUSTEIN_ICON[bl.typ]} ${BELEG_TYP[bl.typ].name}</b><button type="button" class="link" data-act="reise-beleg-weg" data-i="${i}">Entfernen</button></div>
-      <div class="vorschau">${vorschau}${ki.status === "laeuft" ? ` <span class="spinner"></span> KI liest …` : ki.status === "fehler" ? ` <small>KI: ${esc(ki.info)}</small>` : ""}</div>
+      <div class="kopf">${kopf}
       <div class="zwei">
         <label>Betrag (€)<input name="b${i}_betrag" inputmode="decimal" value="${esc(bl.betrag || "")}"></label>
         <label>Datum<input type="date" name="b${i}_datum" value="${esc(bl.datum || "")}"></label>
@@ -941,7 +956,8 @@ function sichereReiseWerte() {
   if (!d || d.mode !== "reise" || !form || !form.dataset.reise) return;
   const f = Object.fromEntries(new FormData(form).entries());
   const mahl = (d.values && d.values.mahl) || {};
-  d.values = { ...f, mahl, mitPkw: f.mitPkw || "", mitVerpfl: f.mitVerpfl || "", hinUndZurueck: f.hinUndZurueck || "", hotelFrueh: f.hotelFrueh || "" };
+  const mitreisende = Object.keys(f).filter((k) => /^mit_\d+$/.test(k)).map((k) => f[k]).filter((n) => n !== f.person);
+  d.values = { ...f, mahl, mitreisende, mitPkw: f.mitPkw || "", mitVerpfl: f.mitVerpfl || "", hinUndZurueck: f.hinUndZurueck || "", hotelFrueh: f.hotelFrueh || "" };
   (d.belege || []).forEach((bl, i) => {
     bl.betrag = f[`b${i}_betrag`] ?? bl.betrag;
     bl.datum = f[`b${i}_datum`] ?? bl.datum;
@@ -949,6 +965,7 @@ function sichereReiseWerte() {
     bl.frueh = !!f[`b${i}_frueh`];
     if (f[`b${i}_bezahltVon`] !== undefined) bl.bezahltVon = f[`b${i}_bezahltVon`];
     if (f[`b${i}_behandlung`] !== undefined) bl.behandlung = f[`b${i}_behandlung`];
+    if (bl.ohne) { bl.typ = f[`b${i}_typ`] || bl.typ; bl.grund = f[`b${i}_grund`] || bl.grund; bl.grundText = f[`b${i}_grundText`] ?? bl.grundText; }
   });
 }
 
@@ -985,9 +1002,18 @@ function bindReise(form, d) {
       verpfl: !!(form.mitVerpfl && (form.mitVerpfl.type === "hidden" || form.mitVerpfl.checked)),
       zahlungsdatum: gbr && form.status && form.status.value === "bezahlt",
     };
-    (d.belege || []).forEach((_, i) => { show[`b${i}_beh`] = gbr && form[`b${i}_bezahltVon`] && form[`b${i}_bezahltVon`].value !== "betrieb"; });
+    (d.belege || []).forEach((bl, i) => {
+      show[`b${i}_beh`] = gbr && form[`b${i}_bezahltVon`] && form[`b${i}_bezahltVon`].value !== "betrieb";
+      show[`b${i}_gt`] = bl.ohne && form[`b${i}_grund`] && form[`b${i}_grund`].value === "Sonstiges";
+    });
     form.querySelectorAll("[data-show]").forEach((el) => (el.style.display = show[el.dataset.show] ? "" : "none"));
     const person = form.person.value;
+    form.querySelectorAll("[data-mit]").forEach((l) => {
+      const ich = l.dataset.mit === person;
+      l.style.display = ich ? "none" : "";
+      if (ich) l.querySelector("input").checked = false;
+    });
+    const mitreisende = [...form.querySelectorAll('[data-mit] input:checked')].map((x) => x.value);
     const zeilen = [];
     // Pkw
     const pk = form.querySelector('[data-lbl="pkw"]');
@@ -1019,13 +1045,14 @@ function bindReise(form, d) {
             <tr class="summe"><td>Summe</td><td></td><td></td><td></td><td></td><td>${euro(summe)}</td></tr>
           </table>
           ${tage.length === 1 && !tage[0].pauschale ? `<p class="hinweis neutral klein">Bis 8 Stunden unterwegs: keine Verpflegungspauschale.</p>` : ""}`;
-        if (summe > 0) zeilen.push([`🍽 Verpflegung ${vorname(person)}${gbr ? " (Sonderbetriebsausgabe)" : ""}`, summe]);
+        if (summe > 0) for (const p of [person, ...mitreisende]) zeilen.push([`🍽 Verpflegung ${vorname(p)}${gbr ? " (Sonderbetriebsausgabe)" : ""}`, summe]);
       }
     }
     // Tickets und Hotel
     (d.belege || []).forEach((bl, i) => {
       const c = parseBetrag(form[`b${i}_betrag`].value);
-      if (c > 0) zeilen.push([`${BAUSTEIN_ICON[bl.typ]} ${form[`b${i}_partner`].value || BELEG_TYP[bl.typ].name}`, c]);
+      const typ = bl.ohne && form[`b${i}_typ`] ? form[`b${i}_typ`].value : bl.typ;
+      if (c > 0) zeilen.push([`${BAUSTEIN_ICON[typ]} ${form[`b${i}_partner`].value || BELEG_TYP[typ].name}${bl.ohne ? " (Eigenbeleg)" : ""}`, c]);
     });
     form.querySelector('[data-lbl="summe"]').innerHTML = zeilen.length ? `<table class="uebersicht">
         ${zeilen.map(([l, c]) => `<tr><td>${esc(l)}</td><td>${euro(c)}</td></tr>`).join("")}
@@ -1034,6 +1061,7 @@ function bindReise(form, d) {
   };
   form.addEventListener("change", (ev) => {
     const t = ev.target;
+    if (/^mit_\d+$/.test(t.name) && t.checked && form.mitfahrerin && !form.mitfahrerin.value) form.mitfahrerin.value = t.value;
     if (t.dataset.mahl) {
       const [dt, k] = t.dataset.mahl.split("|");
       (mahl[dt] = mahl[dt] || {})[k] = t.checked;
@@ -1103,7 +1131,7 @@ function verpflegungKollision(person, tage, eigeneId) {
     const dd = S.data[b.key];
     if (!dd) continue;
     for (const x of dd.journal.eintraege) {
-      if (x.storniert || x.id === eigeneId || !x.reise || !x.reise.verpflegung || !gleichePerson(x.reise.person, person)) continue;
+      if (x.storniert || x.id === eigeneId || !x.reise || !x.reise.verpflegung || !gleichePerson(x.reise.fuer || x.reise.person, person)) continue;
       const t = x.reise.verpflegung.tage.find((y) => y.pauschale > 0 && daten.has(y.datum));
       if (t) return `Verpflegung für ${datumDE(t.datum)} ist für ${vorname(person)} schon gebucht (${x.belegnr}, ${dd.config.name}). Jeder Tag zählt nur einmal je Person.`;
     }
@@ -1121,7 +1149,7 @@ function dreimonatsHinweis(person, ziel, abDatum, eigeneId) {
     const dd = S.data[b.key];
     if (!dd) continue;
     const frueh = dd.journal.eintraege.find((x) => !x.storniert && x.id !== eigeneId && x.reise && x.reise.verpflegung &&
-      gleichePerson(x.reise.person, person) && norm(x.reise.ziel) === norm(ziel) && x.reise.abDatum <= g && x.reise.abDatum >= `${Number(abDatum.slice(0, 4)) - 1}${abDatum.slice(4)}`);
+      gleichePerson(x.reise.fuer || x.reise.person, person) && norm(x.reise.ziel) === norm(ziel) && x.reise.abDatum <= g && x.reise.abDatum >= `${Number(abDatum.slice(0, 4)) - 1}${abDatum.slice(4)}`);
     if (frueh) return `${vorname(person)} war schon am ${datumDE(frueh.reise.abDatum)} in ${ziel} (${frueh.belegnr}). Wer länger als drei Monate regelmäßig an derselben Tätigkeitsstätte ist, bekommt dort keine Verpflegungspauschale mehr (Neubeginn nach mindestens vier Wochen Pause).\n\nTrotzdem speichern?`;
   }
   return null;
@@ -1141,7 +1169,8 @@ function leseReise(form, d) {
   if (!anlass) throw new Error("Bitte den betrieblichen Anlass angeben – das gehört zum Nachweis.");
   if (!abD) throw new Error("Bitte das Abfahrtsdatum angeben.");
   if (anD < abD) throw new Error("Die Rückkehr liegt vor der Abfahrt.");
-  const basis = { id: d.reiseId, person, ziel, anlass, abDatum: abD, abZeit: f.abZeit || "", anDatum: anD, anZeit: f.anZeit || "" };
+  const mitreisende = gbr ? [...new Set(Object.keys(f).filter((k) => /^mit_\d+$/.test(k)).map((k) => f[k]))].filter((n) => n && n !== person) : [];
+  const basis = { id: d.reiseId, person, mitreisende, ziel, anlass, abDatum: abD, abZeit: f.abZeit || "", anDatum: anD, anZeit: f.anZeit || "" };
   const ed = d.edit || {};
   const neu = [];
   const aenderungen = {};
@@ -1185,16 +1214,22 @@ function leseReise(form, d) {
     if (!tage.length) throw new Error("Die Rückkehr liegt vor der Abfahrt.");
     if (tage.length > 92) throw new Error("Die Reise ist länger als drei Monate – bitte die Daten prüfen.");
     const summe = tage.reduce((a, t) => a + t.betrag, 0);
+    const vIds = ed.verpflIds || {};
+    const reisende = [person, ...mitreisende];
+    const fehlt = Object.keys(vIds).find((n) => !reisende.includes(n));
+    if (fehlt) throw new Error(`Für ${vorname(fehlt)} ist schon Verpflegung gebucht. Zum Entfernen die Buchung in der Reiseübersicht stornieren, sonst ${vorname(fehlt)} wieder als reisende Person bzw. Mitreisende ankreuzen.`);
     if (summe > 0) {
-      const e = {
-        ...gemeinsam, art: "ausgabe", belegdatum: abD, betragCent: summe, partner: `${person} (Verpflegung)`, kategorie: "Verpflegungsmehraufwand",
-        beschreibung: `Verpflegung ${ziel}: ${anlass}`, status: "bezahlt", zahlungsdatum: anD,
-        bezahltVon: gbr ? person : null, behandlung: gbr ? "sonderbetriebsausgabe" : null, eigenbelegGrund: EIGENBELEG_GRUENDE[0],
-        pauschale: `${tage.length} Tag${tage.length === 1 ? "" : "e"} Verpflegungspauschale Inland`,
-        reise: { ...basis, baustein: "verpflegung", verpflegung: { tage, hotelFrueh: !!f.hotelFrueh, gesamtCent: summe } },
-      };
-      if (ed.verpflId) aenderungen[ed.verpflId] = e; else neu.push(e);
-    } else if (ed.verpflId) {
+      for (const p of reisende) {
+        const e = {
+          ...gemeinsam, art: "ausgabe", belegdatum: abD, betragCent: summe, partner: `${p} (Verpflegung)`, kategorie: "Verpflegungsmehraufwand",
+          beschreibung: `Verpflegung ${ziel}: ${anlass}`, status: "bezahlt", zahlungsdatum: anD,
+          bezahltVon: gbr ? p : null, behandlung: gbr ? "sonderbetriebsausgabe" : null, eigenbelegGrund: EIGENBELEG_GRUENDE[0],
+          pauschale: `${tage.length} Tag${tage.length === 1 ? "" : "e"} Verpflegungspauschale Inland`,
+          reise: { ...basis, baustein: "verpflegung", fuer: p, verpflegung: { tage, hotelFrueh: !!f.hotelFrueh, gesamtCent: summe } },
+        };
+        if (vIds[p]) aenderungen[vIds[p]] = e; else neu.push(e);
+      }
+    } else if (Object.keys(vIds).length) {
       throw new Error("Die Verpflegung ergibt jetzt 0 € – bitte die bestehende Verpflegungsbuchung stornieren.");
     } else if (!f.mitPkw && !(d.belege || []).length) {
       throw new Error("Bis 8 Stunden unterwegs: keine Verpflegungspauschale – nichts zu buchen.");
@@ -1206,18 +1241,25 @@ function leseReise(form, d) {
     const c = parseBetrag(f[`b${i}_betrag`]);
     const partner = (f[`b${i}_partner`] || "").trim();
     const datum = f[`b${i}_datum`] || abD;
-    const name = BELEG_TYP[bl.typ].name;
+    const typ = bl.ohne ? f[`b${i}_typ`] || "neben" : bl.typ;
+    const name = bl.ohne ? `${BELEG_TYP[typ].name} ohne Beleg` : BELEG_TYP[typ].name;
+    let grund = null;
+    if (bl.ohne) {
+      grund = f[`b${i}_grund`] === "Sonstiges" ? (f[`b${i}_grundText`] || "").trim() : f[`b${i}_grund`];
+      if (!grund) throw new Error(`${name}: Bitte den Grund angeben, warum der Beleg fehlt.`);
+      if (typ === "hotel") throw new Error("Hotelkosten nur mit Rechnung – die kann man beim Hotel nachfordern.");
+    }
     if (!(c > 0)) throw new Error(`${name}: Bitte den Betrag angeben.`);
-    if (!partner) throw new Error(`${name}: Bitte ${BELEG_TYP[bl.typ].fehlt} angeben.`);
+    if (!partner) throw new Error(`${name}: Bitte ${BELEG_TYP[typ].fehlt} angeben.`);
     const bv = gbr ? f[`b${i}_bezahltVon`] || "betrieb" : null;
     neu.push({
       ...gemeinsam, art: "ausgabe", belegdatum: datum, betragCent: c, partner,
-      kategorie: BELEG_TYP[bl.typ].kategorie,
-      beschreibung: `${BELEG_TYP[bl.typ].text} ${ziel}: ${anlass}`,
+      kategorie: BELEG_TYP[typ].kategorie,
+      beschreibung: `${BELEG_TYP[typ].text} ${ziel}: ${anlass}`,
       status: "bezahlt", zahlungsdatum: datum, bezahltVon: bv, behandlung: bv && bv !== "betrieb" ? f[`b${i}_behandlung`] || "sonderbetriebsausgabe" : null,
-      eigenbelegGrund: null, pauschale: null,
-      reise: { ...basis, baustein: bl.typ, ...(bl.typ === "hotel" ? { fruehstueck: !!f[`b${i}_frueh`] } : {}) },
-      _beleg: bl,
+      eigenbelegGrund: grund, pauschale: null,
+      reise: { ...basis, baustein: typ, ...(typ === "hotel" ? { fruehstueck: !!f[`b${i}_frueh`] } : {}) },
+      _beleg: bl.ohne ? null : bl,
     });
   });
   if (!neu.length && !Object.keys(aenderungen).length && !(ed.ids && ed.ids.length)) throw new Error("Bitte mindestens einen Baustein wählen: Pkw, Verpflegung, Ticket oder Hotel.");
@@ -1233,11 +1275,10 @@ async function speichereReise(form) {
   const ed = d.edit || {};
   const alle = [...r.neu, ...Object.entries(r.aenderungen).map(([id, e]) => ({ ...e, id }))];
   // Prüfungen
-  const vp = alle.find((e) => e.reise.baustein === "verpflegung");
-  if (vp) {
-    const k = verpflegungKollision(r.basis.person, vp.reise.verpflegung.tage, ed.verpflId);
+  for (const vp of alle.filter((e) => e.reise.baustein === "verpflegung")) {
+    const k = verpflegungKollision(vp.reise.fuer, vp.reise.verpflegung.tage, vp.id);
     if (k) return toast(k, "fehler");
-    const h = dreimonatsHinweis(r.basis.person, r.basis.ziel, r.basis.abDatum, ed.verpflId);
+    const h = dreimonatsHinweis(vp.reise.fuer, r.basis.ziel, r.basis.abDatum, vp.id);
     if (h && !confirm(h)) return;
   }
   for (const e of r.neu) {
@@ -1482,18 +1523,19 @@ function reiseSpanne(b) {
 
 function reiseZeile(g) {
   const b = reiseBasis(g[0]);
-  const summe = g.reduce((a, e) => a + (e.storniert ? 0 : e.betragCent), 0);
   const alleStorno = g.every((e) => e.storniert);
+  const summe = g.reduce((a, e) => a + (e.storniert && !alleStorno ? 0 : e.betragCent), 0);
   const badges = [];
   if (alleStorno) badges.push(`<i class="b rot">storniert</i>`);
   for (const e of g) {
     if (e.storniert) continue;
     const bs = reiseBaustein(e);
     const km = e.fahrt ? e.fahrt.kmGesamt : e.reise && e.reise.pkw ? e.reise.pkw.kmGesamt : null;
-    badges.push(`<i class="b">${BAUSTEIN_ICON[bs] || ""} ${bs === "pkw" && km ? `${esc(kmText(km))} km` : euro(e.betragCent)}</i>`);
+    const wer = bs === "verpflegung" && b.mitreisende && b.mitreisende.length ? `${esc(vorname(e.reise.fuer || e.reise.person))} ` : "";
+    badges.push(`<i class="b">${BAUSTEIN_ICON[bs] || ""} ${wer}${bs === "pkw" && km ? `${esc(kmText(km))} km` : euro(e.betragCent)}</i>`);
   }
   if (g.some((e) => !e.storniert && e.status === "offen")) badges.push(`<i class="b">${g.some((e) => e.fahrt && e.status === "offen") ? "Erstattung offen" : "offen"}</i>`);
-  if (b.person) badges.push(`<i class="b ${personKlasse(b.person)}">${esc(vorname(b.person))}</i>`);
+  for (const p of [b.person, ...(b.mitreisende || [])].filter(Boolean)) badges.push(`<i class="b ${personKlasse(p)}">${esc(vorname(p))}</i>`);
   const nrn = g.map((e) => e.belegnr).filter(Boolean).sort();
   return `<li data-act="reise-detail" data-id="${esc(g[0].id)}" class="reise ${alleStorno ? "storno" : ""}">
     <div class="l1"><span>🧳 Reise ${esc(b.ziel || "")}</span><b><i class="punkt aus"></i>−${euro(summe)}</b></div>
@@ -1507,7 +1549,10 @@ function zeigeReise(id) {
   if (!e) return;
   const g = reiseGruppe(e).sort((a, b) => (a.belegnr || "").localeCompare(b.belegnr || ""));
   const b = reiseBasis(e);
-  const vp = g.find((x) => !x.storniert && x.reise && x.reise.verpflegung);
+  const vps = g.filter((x) => !x.storniert && x.reise && x.reise.verpflegung);
+  const vp = vps[0];
+  const nochAktiv = g.filter((x) => !x.storniert);
+  const admin = istAdmin(d.config);
   const reihe = (l, w) => (w ? `<tr><th>${l}</th><td>${w}</td></tr>` : "");
   const zeit = (dt, z) => `${datumDE(dt)}${z ? `, ${esc(z)} Uhr` : ""}`;
   const typ = (t) => ({ eintaegig: `${kmText(t.stunden)} Std.`, anreise: "Anreise", abreise: "Abreise", zwischen: "voller Tag" })[t.typ];
@@ -1517,6 +1562,7 @@ function zeigeReise(id) {
     <div class="kopf"><h2>🧳 Reise ${esc(b.ziel || "")}</h2><button class="link" data-act="modal-zu">Schließen</button></div>
     <table class="detail">
       ${reihe("Person", esc(b.person || ""))}
+      ${reihe("Mitreisende", esc((b.mitreisende || []).join(", ")))}
       ${reihe("Anlass", esc(b.anlass || ""))}
       ${reihe("Abfahrt", zeit(b.abDatum, b.abZeit))}
       ${reihe("Rückkehr", zeit(b.anDatum || b.abDatum, b.anZeit))}
@@ -1525,11 +1571,16 @@ function zeigeReise(id) {
     ${vp ? `<h3>🍽 Verpflegung</h3><table class="uebersicht">
       <tr><td></td><th>Pauschale</th><th class="mitte">gestellt</th><th>Betrag</th></tr>
       ${vp.reise.verpflegung.tage.map((t) => `<tr><td>${wochentag(t.datum)} ${datumDE(t.datum).slice(0, 6)} <small>${typ(t)}</small></td><td>${euro(t.pauschale)}</td><td class="mitte">${gestellt(t.mahlzeiten)}</td><td>${euro(t.betrag)}</td></tr>`).join("")}
-      <tr class="summe"><td>Summe</td><td></td><td></td><td>${euro(vp.betragCent)}</td></tr></table>` : ""}
+      <tr class="summe"><td>Summe${vps.length > 1 ? " je Person" : ""}</td><td></td><td></td><td>${euro(vp.betragCent)}</td></tr></table>
+      ${vps.length > 1 ? `<p class="klein">Gebucht für ${esc(vps.map((x) => vorname(x.reise.fuer || x.reise.person)).join(" und "))}, je eine Sonderbetriebsausgabe.</p>` : ""}` : ""}
     <h3>Buchungen</h3>
     <ul class="liste">${g.map(zeile).join("")}</ul>
     <p class="klein">Antippen öffnet die einzelne Buchung (Beleg, Bearbeiten, Stornieren). Für den Kontoabgleich zählen die Buchungen „GbR-Konto“.</p>
-    <div class="aktionen"><button class="sekundaer" data-act="reise-bearbeiten" data-id="${esc(e.id)}">Reise bearbeiten oder ergänzen</button></div>`);
+    <div class="aktionen">
+      ${nochAktiv.length ? `<button class="sekundaer" data-act="reise-bearbeiten" data-id="${esc(e.id)}">Reise bearbeiten oder ergänzen</button>` : ""}
+      ${nochAktiv.length ? `<button class="sekundaer" data-act="reise-storno" data-id="${esc(e.id)}">Ganze Reise stornieren</button>` : ""}
+      ${admin ? `<button class="gefahr" data-act="reise-loeschen" data-id="${esc(e.id)}">Ganze Reise löschen</button>` : ""}
+    </div>`);
 }
 
 function gbrUebersicht(d, cfg, r) {
@@ -1695,7 +1746,7 @@ function zeile(e) {
   const titel = e.fahrt
     ? `🚗 Fahrt ${e.fahrt.start} – ${e.fahrt.ziel}`
     : bs === "pkw" && e.reise.pkw ? `🚗 Fahrt ${e.reise.pkw.start} – ${e.reise.ziel}`
-    : bs === "verpflegung" ? `🍽 Verpflegung ${vorname(e.reise.person)} · ${e.reise.ziel}`
+    : bs === "verpflegung" ? `🍽 Verpflegung ${vorname(e.reise.fuer || e.reise.person)} · ${e.reise.ziel}`
     : bs ? `${BAUSTEIN_ICON[bs]} ${e.partner}`
     : e.partner || (e.art === "einlage" ? `Einlage ${e.gesellschafterin}`
       : e.aufteilung ? `Privatentnahme ${e.aufteilung.map((x) => vorname(x.name)).join(" / ")}`
@@ -1752,7 +1803,7 @@ function zeigeDetail(id) {
       ${reihe("Behandlung", esc({ einlage: "Einlage", erstattung: "wird erstattet", sonderbetriebsausgabe: "Sonderbetriebsausgabe" }[e.behandlung] || ""))}
       ${reihe("Entnahme", esc({ erstattung: "Erstattung", privat: "Privatentnahme", gewinn: "Gewinnauszahlung" }[e.entnahmeArt] || ""))}
       ${reihe("Eigenbeleg", e.eigenbeleg ? esc(e.eigenbelegGrund) + (e.pauschale ? `<br><small>${esc(e.pauschale)}</small>` : "") : "")}`}
-      ${e.reise ? reihe("Reise", `${esc(e.reise.ziel)} · ${esc(e.reise.anlass)}<br><small>${reiseSpanne(e.reise)}${e.reise.abZeit ? `, ${esc(e.reise.abZeit)}–${esc(e.reise.anZeit)} Uhr` : ""} · ${esc(e.reise.person)}</small>`) : ""}
+      ${e.reise ? reihe("Reise", `${esc(e.reise.ziel)} · ${esc(e.reise.anlass)}<br><small>${reiseSpanne(e.reise)}${e.reise.abZeit ? `, ${esc(e.reise.abZeit)}–${esc(e.reise.anZeit)} Uhr` : ""} · ${esc([e.reise.person, ...(e.reise.mitreisende || [])].join(", "))}</small>`) : ""}
       ${e.reise && e.reise.verpflegung ? reihe("Tage", e.reise.verpflegung.tage.map((t) => `${datumDE(t.datum)}: ${euro(t.betrag)}${t.kuerzung ? ` <small>(${euro(t.pauschale)} − ${euro(t.kuerzung)})</small>` : ""}`).join("<br>")) : ""}
       ${e.reise && e.reise.fruehstueck ? reihe("Frühstück", "inklusive") : ""}
       ${reihe("Beleg-Nr.", esc(e.belegnr))}
@@ -1825,6 +1876,92 @@ async function speichereBearbeitung(form) {
 
 // Löschen (nur Admins): für Testbuchungen und echte Fehleingaben. Jede Löschung steht im Löschprotokoll,
 // damit Lücken in den Belegnummern erklärbar bleiben.
+// Einträge ins Löschprotokoll schreiben (vor dem Löschen; mit Wiederholung bei gleichzeitigen Änderungen)
+const protokollEintrag = (e, grund) => ({
+  am: new Date().toISOString(), von: ichBin(), grund,
+  belegnr: e.belegnr, art: e.art, belegdatum: e.belegdatum, zahlungsdatum: e.zahlungsdatum || null,
+  betragCent: e.betragCent, partner: e.partner || e.gesellschafterin || "", kategorie: e.kategorie || "",
+  beschreibung: e.beschreibung || "", storniert: !!e.storniert, datei: e.datei ? e.datei.name : null,
+});
+async function protokolliere(b, eintraege) {
+  for (let i = 0; i < 4; i++) {
+    const pr = await G.readJson(b.driveId, b.itemId, LOESCHPROTOKOLL_FILE);
+    const data = pr.data || { version: 1, eintraege: [] };
+    data.eintraege.push(...eintraege);
+    try { await G.writeJson(b.driveId, b.itemId, LOESCHPROTOKOLL_FILE, data, pr.etag); return; } catch (er) {
+      if (er.status === 412 && i < 3) continue;
+      throw er;
+    }
+  }
+}
+
+// Hinweis auf Pkw-Erstattungen einer Reise (für die Rückfrage)
+function erstattungsHinweis(g) {
+  return g.filter((x) => x.fahrt && !x.storniert).map((x) => x.status === "bezahlt"
+    ? `\n\nAchtung: Die Fahrterstattung ${euro(x.betragCent)} an ${vorname(x.fahrt.fahrerin)} wurde am ${datumDE(x.zahlungsdatum)} überwiesen. Das Geld ist trotzdem geflossen – ggf. zurücküberweisen oder die Fahrt nicht mitnehmen.`
+    : `\n\nDie offene Fahrterstattung ${euro(x.betragCent)} an ${vorname(x.fahrt.fahrerin)} fällt damit weg.`).join("");
+}
+
+async function storniereReise(id) {
+  const d = aktivData();
+  const e = d.journal.eintraege.find((x) => x.id === id);
+  if (!e) return;
+  const g = reiseGruppe(e).filter((x) => !x.storniert);
+  if (!g.length) return;
+  const b0 = reiseBasis(e);
+  const grund = prompt(`Ganze Reise ${b0.ziel || ""} stornieren (${g.length} Buchung${g.length === 1 ? "" : "en"}).\n\nGrund für die Stornierung:`);
+  if (grund === null) return;
+  if (!confirm(`${g.map((x) => x.belegnr).join(", ")} (zusammen ${euro(g.reduce((a, x) => a + x.betragCent, 0))}) werden storniert. Die Belege bleiben erhalten.${erstattungsHinweis(g)}\n\nStornieren?`)) return;
+  const ids = g.map((x) => x.id);
+  const b = aktiv();
+  busy("Storniere Reise …");
+  try {
+    await updateJournal(b, (j) => {
+      for (const x of j.eintraege) {
+        if (!ids.includes(x.id) || x.storniert) continue;
+        x.storniert = true;
+        x.stornoGrund = grund;
+        (x.historie = x.historie || []).push({ am: new Date().toISOString(), von: ichBin(), felder: ["storniert"] });
+      }
+    });
+    await excelSpiegeln(b);
+    busy(null);
+    closeModal();
+    toast(`Reise storniert (${ids.length} Buchung${ids.length === 1 ? "" : "en"}). Die Belege bleiben zur Nachvollziehbarkeit erhalten.`);
+    render();
+  } catch (err) { fehler(err); }
+}
+
+async function loescheReise(id) {
+  const b = aktiv();
+  const d = aktivData();
+  if (!istAdmin(d.config)) return toast("Löschen dürfen nur Admins.", "fehler");
+  const e = d.journal.eintraege.find((x) => x.id === id);
+  if (!e) return;
+  const g = reiseGruppe(e);
+  const b0 = reiseBasis(e);
+  const grund = prompt(`Ganze Reise ${b0.ziel || ""} endgültig löschen (${g.length} Buchung${g.length === 1 ? "" : "en"})?\n\nNur für Testbuchungen und echte Fehleingaben – sonst bitte „Ganze Reise stornieren“.\n\nGrund (Pflicht, steht im Löschprotokoll):`);
+  if (grund === null) return;
+  if (!grund.trim()) return toast("Ohne Grund wird nichts gelöscht.", "fehler");
+  if (!confirm(`${g.map((x) => x.belegnr).join(", ")} (zusammen ${euro(g.reduce((a, x) => a + x.betragCent, 0))}) werden aus Journal und Excel entfernt, die Belegdateien kommen in den OneDrive-Papierkorb.${erstattungsHinweis(g)}\n\nWirklich löschen?`)) return;
+  const ids = g.map((x) => x.id);
+  busy("Lösche Reise …");
+  try {
+    await protokolliere(b, g.map((x) => protokollEintrag(x, grund.trim())));
+    await updateJournal(b, (j) => { j.eintraege = j.eintraege.filter((x) => !ids.includes(x.id)); });
+    const fehlend = [];
+    for (const x of g) {
+      if (!x.datei || !x.datei.id) continue;
+      try { await G.deleteItem(x.datei.driveId || b.driveId, x.datei.id); } catch (er) { console.warn(er); fehlend.push(x.datei.name); }
+    }
+    await excelSpiegeln(b);
+    busy(null);
+    closeModal();
+    toast(`Reise gelöscht (${ids.length} Buchung${ids.length === 1 ? "" : "en"}) und im Löschprotokoll vermerkt.${fehlend.length ? ` Diese Dateien bitte in OneDrive selbst löschen: ${fehlend.join(", ")}` : ""}`, fehlend.length ? "warn" : undefined);
+    render();
+  } catch (err) { fehler(err); }
+}
+
 async function loesche(id) {
   const b = aktiv();
   const d = aktivData();
@@ -1838,21 +1975,7 @@ async function loesche(id) {
   busy("Lösche …");
   try {
     // 1. Löschprotokoll zuerst – so ist die Löschung auch dokumentiert, falls danach etwas scheitert
-    const eintrag = {
-      am: new Date().toISOString(), von: ichBin(), grund: grund.trim(),
-      belegnr: e.belegnr, art: e.art, belegdatum: e.belegdatum, zahlungsdatum: e.zahlungsdatum || null,
-      betragCent: e.betragCent, partner: e.partner || e.gesellschafterin || "", kategorie: e.kategorie || "",
-      beschreibung: e.beschreibung || "", storniert: !!e.storniert, datei: e.datei ? e.datei.name : null,
-    };
-    for (let i = 0; i < 4; i++) {
-      const pr = await G.readJson(b.driveId, b.itemId, LOESCHPROTOKOLL_FILE);
-      const data = pr.data || { version: 1, eintraege: [] };
-      data.eintraege.push(eintrag);
-      try { await G.writeJson(b.driveId, b.itemId, LOESCHPROTOKOLL_FILE, data, pr.etag); break; } catch (er) {
-        if (er.status === 412 && i < 3) continue;
-        throw er;
-      }
-    }
+    await protokolliere(b, [protokollEintrag(e, grund.trim())]);
     // 2. aus dem Journal entfernen
     await updateJournal(b, (j) => { j.eintraege = j.eintraege.filter((x) => x.id !== id); });
     // 3. Belegdatei in den Papierkorb
@@ -2637,6 +2760,9 @@ document.addEventListener("click", async (ev) => {
       case "reise-beleg-weg": sichereReiseWerte(); S.draft.belege.splice(+el.dataset.i, 1); render(); break;
       case "reise-bearbeiten": reiseBearbeiten(el.dataset.id); break;
       case "reise-detail": zeigeReise(el.dataset.id); break;
+      case "reise-ohne": sichereReiseWerte(); S.draft.belege.push({ id: uuid(), ohne: true, typ: "neben", pages: [], pdfBlob: null, pdfName: "", betrag: "", datum: (S.draft.values && S.draft.values.abDatum) || "", partner: "", bezahltVon: "betrieb", behandlung: "sonderbetriebsausgabe", grund: "Originalbeleg verloren", grundText: "", ki: {} }); render(); break;
+      case "reise-storno": storniereReise(el.dataset.id); break;
+      case "reise-loeschen": loescheReise(el.dataset.id); break;
       case "fahrten-abrechnen": zeigeFahrtenAbrechnen(el.dataset.name); break;
       case "fahrtenliste": zeigeFahrtenliste(); break;
       case "loeschen": loesche(el.dataset.id); break;
