@@ -28,7 +28,7 @@ const S = {
   active: ls.get("sk_active", null),
   data: {},            // key -> { config, journal, etag }
   jahr: String(new Date().getFullYear()),
-  filter: { monat: "", art: "", q: "", storno: false },
+  filter: { monat: "", art: "", person: "", q: "", storno: false },
   draft: null,
   queue: [],
   browser: null,
@@ -1443,6 +1443,7 @@ function renderJournal(main) {
     .filter((e) => f.storno || !e.storniert)
     .filter((e) => !f.monat || (e.zahlungsdatum || e.belegdatum).slice(5, 7) === f.monat)
     .filter((e) => !f.art || artPasst(e, f.art))
+    .filter((e) => !f.person || cfg.typ !== "gbr" || personPasst(e, f.person))
     .filter((e) => !q || [e.partner, e.beschreibung, e.kategorie, e.belegnr, e.gesellschafterin, e.rechnungsnr, e.reise && e.reise.ziel, e.reise && e.reise.anlass].join(" ").toLowerCase().includes(q))
     .sort((a, b) => (b.zahlungsdatum || b.belegdatum).localeCompare(a.zahlungsdatum || a.belegdatum) || (b.belegnr || "").localeCompare(a.belegnr || ""));
 
@@ -1471,9 +1472,10 @@ function renderJournal(main) {
     </section>
     ${gbr ? gbrUebersicht(d, cfg, r) : ""}
     <section class="card">
-      <div class="filter">
+      <div class="filter ${cfg.typ === "gbr" ? "drei" : ""}">
         <select data-flt="monat">${opt("", "Alle Monate", f.monat)}${monate.map((m, i) => opt(m, monNamen[i], f.monat)).join("")}</select>
         <select data-flt="art">${opt("", "Alle Arten", f.art)}${(cfg.typ === "gbr" ? ARTEN_GBR : ARTEN_PRIVAT).map(([a, l]) => opt(a, l, f.art)).join("")}</select>
+        ${cfg.typ === "gbr" ? `<select data-flt="person">${opt("", "Alle Personen", f.person)}${(cfg.gesellschafter || []).map((g) => g.name).filter(Boolean).map((n) => opt(n, vorname(n), f.person)).join("")}</select>` : ""}
         <input data-flt="q" placeholder="Suchen …" value="${esc(f.q)}">
       </div>
       <label class="check klein-check"><input type="checkbox" data-flt-check="storno" ${f.storno ? "checked" : ""}> Stornierte anzeigen${ausgeblendet ? ` (${ausgeblendet} ausgeblendet)` : ""}</label>
@@ -1501,6 +1503,19 @@ function artPasst(e, a) {
     case "offen": return e.status === "offen";
     default: return true;
   }
+}
+
+// Filter „Person“ (#32): Buchungen, in denen die Gesellschafterin persönlich vorkommt
+function personPasst(e, name) {
+  const p = (n) => !!n && gleichePerson(n, name);
+  if (["einlage", "entnahme"].includes(e.art)) return e.aufteilung ? e.aufteilung.some((x) => p(x.name)) : p(e.gesellschafterin);
+  if (e.bezahltVon && e.bezahltVon !== "betrieb" && p(e.bezahltVon)) return true;
+  if (e.fahrt && (p(e.fahrt.fahrerin) || p(e.fahrt.mitfahrerin))) return true;
+  if (e.reise) {
+    if (e.reise.baustein === "verpflegung") return p(e.reise.fuer || e.reise.person);
+    if (p(e.reise.person) || (e.reise.mitreisende || []).some(p)) return true;
+  }
+  return false;
 }
 
 // Buchungen einer Reise zu einer Zeile zusammenfassen (an der Stelle der neuesten Buchung)
